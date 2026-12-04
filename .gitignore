@@ -1,4 +1,7 @@
 .env
+/.env.atmotube
+/.env.credentials
+/app_data/
 PLAN.md
 .podman-auth.json
 worktree

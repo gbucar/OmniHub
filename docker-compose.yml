@@ -1,22 +1,26 @@
 services:
   db:
     image: docker.io/timescale/timescaledb-ha:pg18
+    # The image entrypoint prepares PGDATA, then switches to postgres.
+    user: "0:0"
     restart: unless-stopped
     environment:
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGREST_DB_PASSWORD: ${POSTGREST_DB_PASSWORD}
-      PIPELINE_DB_PASSWORD: ${PIPELINE_DB_PASSWORD}
+      # Fail before initdb creates a cluster if bootstrap configuration is missing.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGREST_DB_PASSWORD: ${POSTGREST_DB_PASSWORD:?Set POSTGREST_DB_PASSWORD in .env}
+      PIPELINE_DB_PASSWORD: ${PIPELINE_DB_PASSWORD:?Set PIPELINE_DB_PASSWORD in .env}
       AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD}
-      RESEARCHER_DB_PASSWORD: ${RESEARCHER_DB_PASSWORD}
-      PGRST_JWT_SECRET: ${PGRST_JWT_SECRET}
+      RESEARCHER_DB_PASSWORD: ${RESEARCHER_DB_PASSWORD:?Set RESEARCHER_DB_PASSWORD in .env}
+      PGRST_JWT_SECRET: ${PGRST_JWT_SECRET:?Set PGRST_JWT_SECRET in .env}
       POSTGREST_JWT_DURATION_SECONDS: ${POSTGREST_JWT_DURATION_SECONDS:-3600}
-      ADMIN_USERNAME: ${ADMIN_USERNAME}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:?Set ADMIN_USERNAME in .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
       ATMOTUBE_API_KEY: ${ATMOTUBE_API_KEY}
     ports:
       - "${DB_PORT:-5432}:5432"
     volumes:
-      - ./app_data/db:/var/lib/postgresql:z
+      # TimescaleDB HA pg18 uses PGDATA=/home/postgres/pgdata/data.
+      - ./app_data/db:/home/postgres/pgdata:z
       - ./src/db/migrations:/docker-entrypoint-initdb.d:z
 
   postgrest:
