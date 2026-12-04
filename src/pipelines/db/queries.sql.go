@@ -99,6 +99,54 @@ func (q *Queries) CreateObservation(ctx context.Context, arg CreateObservationPa
 	return err
 }
 
+const createPRO2Observations = `-- name: CreatePRO2Observations :exec
+insert into data.observations (data_stream_id, phenomenon_time, result, location_id)
+select unnest($1::bigint[]), $2::tstzrange,
+       unnest($3::float8[]), $4::bigint
+on conflict (data_stream_id, phenomenon_time) do nothing
+`
+
+type CreatePRO2ObservationsParams struct {
+	StreamIds      []int64
+	PhenomenonTime pgtype.Range[pgtype.Timestamptz]
+	Results        []float64
+	LocationID     pgtype.Int8
+}
+
+// The two set-returning expressions advance together; the input arrays are paired by index.
+func (q *Queries) CreatePRO2Observations(ctx context.Context, arg CreatePRO2ObservationsParams) error {
+	_, err := q.db.Exec(ctx, createPRO2Observations,
+		arg.StreamIds,
+		arg.PhenomenonTime,
+		arg.Results,
+		arg.LocationID,
+	)
+	return err
+}
+
+const ensurePRO2DataStream = `-- name: EnsurePRO2DataStream :exec
+insert into data.data_streams (sensor_id, name, description, unit_of_measurement)
+values ($1, $2, $3, $4)
+on conflict (sensor_id, name) do nothing
+`
+
+type EnsurePRO2DataStreamParams struct {
+	SensorID          pgtype.Int8
+	Name              pgtype.Text
+	Description       pgtype.Text
+	UnitOfMeasurement pgtype.Text
+}
+
+func (q *Queries) EnsurePRO2DataStream(ctx context.Context, arg EnsurePRO2DataStreamParams) error {
+	_, err := q.db.Exec(ctx, ensurePRO2DataStream,
+		arg.SensorID,
+		arg.Name,
+		arg.Description,
+		arg.UnitOfMeasurement,
+	)
+	return err
+}
+
 const executionLog = `-- name: ExecutionLog :exec
 insert into log.integration_execution (
     name,
@@ -150,10 +198,54 @@ func (q *Queries) GetDataStreams(ctx context.Context, sensorID pgtype.Int8) ([]G
 	return items, nil
 }
 
+const listAtmotubePRO2 = `-- name: ListAtmotubePRO2 :many
+select s.id as sensor_id,
+       coalesce(s.properties->>'atmotube_id', '')::text as atmotube_id,
+       (c.properties->>'api_key')::text as api_key
+from data.sensors s
+join auth.credentials c on s.credential_id = c.id
+where s.sensor_type = 'ATMOTUBE_PRO_2'
+  and jsonb_typeof(c.properties->'api_key') = 'string'
+  and nullif(btrim(c.properties->>'api_key'), '') is not null
+`
+
+type ListAtmotubePRO2Row struct {
+	SensorID   int64
+	AtmotubeID string
+	ApiKey     string
+}
+
+func (q *Queries) ListAtmotubePRO2(ctx context.Context) ([]ListAtmotubePRO2Row, error) {
+	rows, err := q.db.Query(ctx, listAtmotubePRO2)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAtmotubePRO2Row
+	for rows.Next() {
+		var i ListAtmotubePRO2Row
+		if err := rows.Scan(&i.SensorID, &i.AtmotubeID, &i.ApiKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAtmotubes = `-- name: ListAtmotubes :many
-select s.id as sensor_id, (s.properties->>'atmotube_id')::text as atmotube_id, (c.properties->>'api_key')::text as api_key from data.sensors s
-left join auth.credentials c on s.credential_id = c.id
+select s.id as sensor_id,
+       (s.properties->>'atmotube_id')::text as atmotube_id,
+       (c.properties->>'api_key')::text as api_key
+from data.sensors s
+join auth.credentials c on s.credential_id = c.id
 where s.sensor_type = 'ATMOTUBE_PRO'
+  and jsonb_typeof(s.properties->'atmotube_id') = 'string'
+  and s.properties->>'atmotube_id' ~ '[^[:space:]]'
+  and jsonb_typeof(c.properties->'api_key') = 'string'
+  and c.properties->>'api_key' ~ '[^[:space:]]'
 `
 
 type ListAtmotubesRow struct {

@@ -44,6 +44,28 @@ zapisovanje v staro bazo, naredite [varnostno kopijo TimescaleDB](https://docs.t
 priklopom. Preverite podatke in delovanje aplikacije, preden preusmerite
 promet. Do takrat ohranite stari vsebnik in varnostno kopijo za povrnitev.
 
+### Ključi za Atmotube
+
+Za naprave, ki jih uporabljate, v `.env` nastavite `ATMOTUBE_API_KEY` za
+Atmotube PRO in `ATMOTUBE_V2_API_KEY` za PRO 2. Vnos za PRO 2 se samodejno
+ustvari le ob inicializaciji nove baze; spodnji ukaz zamenja ključe v
+obstoječih vnosih brez ponovnega zagona, ne ustvari pa vnosov ali naprav.
+Podman pri `exec` datoteke `.env` ne naloži samodejno; za ta ukaz zapišite
+ključe v obliki `IME=vrednost`, brez narekovajev.
+
+```bash
+podman exec --env-file ./.env --user postgres \
+  --env POSTGRES_USER=postgres --env POSTGRES_DB=postgres \
+  omnihub_db_1 bash /docker-entrypoint-initdb.d/98b_update_credentials.sh
+```
+
+Nenastavljene ali prazne spremenljivke skripta preskoči. Če za kateri koli
+podani ključ manjka vnos ali obstaja več ujemajočih se vnosov, se ne spremeni
+noben ključ. V starejši bazi brez vnosa za PRO 2 zamenjajte samo ključ za PRO:
+v zgornjem ukazu namesto `bash` uporabite `env -u ATMOTUBE_V2_API_KEY bash`.
+
+Pipeline ključe prebere iz baze ob naslednjem urnem zajemu.
+
 ## Admin dashboard
 ### Upravljanje uporabnikov
 - seznam uporabnikov z iskanjem, filtriranjem in paginacijo

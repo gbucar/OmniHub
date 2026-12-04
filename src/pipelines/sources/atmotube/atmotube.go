@@ -3,6 +3,7 @@ package atmotube
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -38,57 +39,60 @@ type AtmotubeResponse struct {
 }
 
 func Extract(ctx context.Context, client *http.Client, atmotubeId string, apiKey string, startDate time.Time, endDate time.Time) ([]AtmotubeDataItem, error) {
-
-	atmotubeUrl, err := url.Parse("https://api.atmotube.com/api/v1/data")
-
+	endpoint := url.URL{Scheme: "https", Host: "api.atmotube.com", Path: "/api/v1/data"}
+	endpoint.RawQuery = url.Values{
+		"api_key":    {apiKey},
+		"mac":        {atmotubeId},
+		"start_date": {startDate.Format(time.DateOnly)},
+		"end_date":   {endDate.Format(time.DateOnly)},
+	}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
-		return []AtmotubeDataItem{}, fmt.Errorf("parsing url: %w", err)
+		return nil, errors.New("could not build request")
 	}
 
-	q := atmotubeUrl.Query()
+	// The legacy API key is in the URL, which could become a redirect's Referer.
+	legacyClient := *client
+	legacyClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-	q.Set("api_key", apiKey)
-	q.Set("mac", atmotubeId)
-	q.Set("start_date", startDate.Format(time.DateOnly))
-	q.Set("end_date", endDate.Format(time.DateOnly))
+	const maxAttempts = 2 // Allow one retry for a transient 429 without holding up the polling cycle.
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		res, err := legacyClient.Do(req)
+		if err != nil {
+			// Client errors can include the request URL, whose query contains the API key.
+			if errors.Is(err, context.DeadlineExceeded) {
+				return nil, context.DeadlineExceeded
+			}
+			if errors.Is(err, context.Canceled) {
+				return nil, context.Canceled
+			}
+			return nil, errors.New("request failed")
+		}
 
-	atmotubeUrl.RawQuery = q.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, "GET", atmotubeUrl.String(), nil)
-
-	if err != nil {
-		return []AtmotubeDataItem{}, fmt.Errorf("building the request: %w", err)
-	}
-
-	res, err := client.Do(req)
-
-	if err != nil {
-		return []AtmotubeDataItem{}, fmt.Errorf("executing the request: %w", err)
-	}
-
-	defer res.Body.Close()
-
-	if res.StatusCode != http.StatusOK {
-		if res.StatusCode == http.StatusTooManyRequests {
-			time.Sleep(1 * time.Second)
-			return Extract(ctx, client, atmotubeId, apiKey, startDate, endDate)
-		} else {
-			return []AtmotubeDataItem{}, fmt.Errorf("Bad status getting measurements from atmotube API for atmotube %s: %s", atmotubeId, res.Status)
+		if res.StatusCode == http.StatusOK {
+			defer res.Body.Close()
+			var apiResponse AtmotubeResponse
+			if err := json.NewDecoder(res.Body).Decode(&apiResponse); err != nil {
+				return nil, errors.New("invalid response")
+			}
+			if apiResponse.Data == nil {
+				return []AtmotubeDataItem{}, nil
+			}
+			return apiResponse.Data.Items, nil
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusTooManyRequests || attempt == maxAttempts {
+			return nil, fmt.Errorf("request returned HTTP %d", res.StatusCode)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Second):
 		}
 	}
-
-	var apiResponse AtmotubeResponse
-
-	if err := json.NewDecoder(res.Body).Decode(&apiResponse); err != nil {
-		panic(err)
-	}
-
-	if apiResponse.Data == nil {
-		return []AtmotubeDataItem{}, nil
-	}
-
-	return apiResponse.Data.Items, nil
-
 }
 
 type DataStream struct {
@@ -170,7 +174,11 @@ func Load(atmotube db.ListAtmotubesRow, vals []AtmotubeDataItem, ctx context.Con
 		}
 	} else {
 		for _, savedDataStream := range savedDataStreams {
-			requiredDataStreams[savedDataStream.Name.String].Id = savedDataStream.ID
+			stream, ok := requiredDataStreams[savedDataStream.Name.String]
+			if !ok || !savedDataStream.Name.Valid {
+				return errors.New("unexpected data stream for Atmotube PRO sensor")
+			}
+			stream.Id = savedDataStream.ID
 		}
 	}
 
@@ -186,7 +194,7 @@ func Load(atmotube db.ListAtmotubesRow, vals []AtmotubeDataItem, ctx context.Con
 			Valid: false,
 		}
 
-		if val.Coords != nil {
+		if val.Coords != nil && val.Coords.Lat != nil && val.Coords.Lon != nil {
 
 			_locationId, err := queries.WithTx(tx).CreateLocation(ctx, db.CreateLocationParams{
 				Properties: nil,

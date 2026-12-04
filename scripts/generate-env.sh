@@ -58,8 +58,9 @@ ADMIN_PASSWORD=$ADMIN_PASSWORD
 
 # Atmotube API key (required for the pipeline)
 ATMOTUBE_API_KEY=
+ATMOTUBE_V2_API_KEY=
 EOF
 
 chmod 600 "$ENV_FILE"
 echo "Generated $ENV_FILE"
-echo "IMPORTANT: update POSTGREST_URL and ATMOTUBE_API_KEY before deploying."
+echo "IMPORTANT: update POSTGREST_URL and any Atmotube API keys required by your devices before deploying."

@@ -45,3 +45,37 @@ INSERT INTO data.sensors (name, sensor_type, description, properties, credential
 ('Atmotube 38', 'ATMOTUBE_PRO', NULL, '{"atmotube_id": "d1:49:11:25:4a:d5", "internal_id": 38}', 1),
 ('Atmotube 39', 'ATMOTUBE_PRO', NULL, '{"atmotube_id": "f1:f9:c0:d7:f4:7b", "internal_id": 39}', 1),
 ('Atmotube 40', 'ATMOTUBE_PRO', NULL, '{"atmotube_id": "f1:81:b6:46:a2:bc", "internal_id": 40}', 1);
+
+-- 3. Seed PRO 2 inventory from scripts/import-atmotube-pro2-inventory.py.
+WITH pro2_credential AS (
+    INSERT INTO auth.credentials (description, properties)
+    VALUES ('ATMOTUBE_V2_API_KEY', '{"api_key": ""}')
+    RETURNING id
+)
+INSERT INTO data.sensors (name, sensor_type, description, properties, credential_id)
+SELECT NULL, 'ATMOTUBE_PRO_2', NULL, jsonb_build_object('atmotube_id', inventory.mac), pro2_credential.id
+FROM pro2_credential
+CROSS JOIN unnest(ARRAY[
+    -- BEGIN GENERATED PRO 2 MACS
+    'c06f4a9488fc',
+    'cfcbc3d0f44b',
+    'd81aabcc3a31',
+    'da546ac4d622',
+    'db19b4fc0708',
+    'dc28a5f2b8b5',
+    'dec5f3958c93',
+    'e4ed6ddd6b8d',
+    'e539aaba9e57',
+    'e5d9afe7f189',
+    'e77ea3841e85',
+    'ebbc7b21eb63',
+    'ecdf0f7bd93e',
+    'ef4b91b973a6',
+    'f08a5990bc7c',
+    'f5b7bc07c895',
+    'fad9719ebd8b',
+    'fc3e241ee933',
+    'fcebe742a45c',
+    'ffbd39fc11eb'
+    -- END GENERATED PRO 2 MACS
+]::text[]) AS inventory(mac);

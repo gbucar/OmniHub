@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -25,14 +26,14 @@ var client = &http.Client{
 }
 
 func LogDB(name string, message string, queries *db.Queries, ctx context.Context) {
-
+	value, _ := json.Marshal(map[string]string{"message": message})
 	queries.ExecutionLog(ctx, db.ExecutionLogParams{
 		Name: name,
 		Datetime: pgtype.Timestamptz{
 			Time:  time.Now(),
 			Valid: true,
 		},
-		Value: fmt.Appendf(nil, `{"message": "%s"}`, message),
+		Value: value,
 	})
 
 }
@@ -46,43 +47,66 @@ func execute(connectionString string, ctx context.Context) {
 
 	defer conn.Close(ctx)
 
-	queries := db.New(conn)
+	pollAtmotubes(ctx, db.New(conn), conn)
+}
 
+func pollAtmotubes(ctx context.Context, queries *db.Queries, conn *pgx.Conn) {
 	LogDB("EXECUTION_STARTED", "Execution started", queries, ctx)
+	runAtmotubePRO(ctx, queries, conn)
+	runAtmotubePRO2(ctx, queries, conn)
+	LogDB("EXECUTION_ENDED", "", queries, ctx)
+}
 
+func runAtmotubePRO(ctx context.Context, queries *db.Queries, conn *pgx.Conn) {
 	atmotubes, err := queries.ListAtmotubes(ctx)
-
 	if err != nil {
-		LogDB("DB_ERROR", fmt.Sprintf("Couldn't load atmotubes: %v", err), queries, ctx)
-		panic(err)
+		const message = "Couldn't list configured Atmotube PRO devices"
+		log.Print(message)
+		LogDB("DB_ERROR", message, queries, ctx)
+		return
 	}
 
-	fmt.Printf("Fetched %d atmotubes\n", len(atmotubes))
+	fmt.Printf("Fetched %d configured Atmotube PRO devices\n", len(atmotubes))
 
 	for _, atmotubeDevice := range atmotubes {
-		fmt.Printf("Working on atmotube %s\n", atmotubeDevice.AtmotubeID)
+		fmt.Printf("Working on Atmotube PRO sensor %d\n", atmotubeDevice.SensorID)
 
 		endTime := time.Now()
 		startTime := endTime.AddDate(0, 0, -6)
 
 		extracted, err := atmotube.Extract(ctx, client, atmotubeDevice.AtmotubeID, atmotubeDevice.ApiKey, startTime, endTime)
-
 		if err != nil {
-			LogDB("ERROR", fmt.Sprintf("Couldn't extract atmotubes: %v", err), queries, ctx)
-			log.Fatalf("extracting error: %v", err)
+			message := fmt.Sprintf("Atmotube PRO sensor %d: couldn't extract measurements: %v", atmotubeDevice.SensorID, err)
+			log.Print(message)
+			LogDB("ERROR", message, queries, ctx)
+			continue
 		}
 
-		err = atmotube.Load(atmotubeDevice, extracted, ctx, queries, conn)
-
-		if err != nil {
-			LogDB("ERROR", fmt.Sprintf("Couldn't load atmotubes: %v", err), queries, ctx)
-			log.Fatalf("loading error: %v", err)
+		if err := atmotube.Load(atmotubeDevice, extracted, ctx, queries, conn); err != nil {
+			message := fmt.Sprintf("Atmotube PRO sensor %d: couldn't load measurements", atmotubeDevice.SensorID)
+			log.Print(message)
+			LogDB("ERROR", message, queries, ctx)
 		}
-
 	}
+}
 
-	LogDB("EXECUTION_ENDED", "", queries, ctx)
-
+func runAtmotubePRO2(ctx context.Context, queries *db.Queries, conn *pgx.Conn) {
+	devices, err := queries.ListAtmotubePRO2(ctx)
+	if err != nil {
+		const message = "Couldn't list configured Atmotube PRO 2 devices"
+		log.Print(message)
+		LogDB("DB_ERROR", message, queries, ctx)
+		return
+	}
+	end := time.Now().UTC()
+	start := end.AddDate(0, 0, -6)
+	for _, device := range devices {
+		if err := atmotube.IngestPRO2(ctx, client, device, start, end, queries, conn); err != nil {
+			message := fmt.Sprintf("Atmotube PRO 2 sensor %d: %v", device.SensorID, err)
+			log.Print(message)
+			LogDB("ERROR", message, queries, ctx)
+		}
+	}
 }
 
 func main() {

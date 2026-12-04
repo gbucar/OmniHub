@@ -8,6 +8,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type ApiDataStream struct {
+	ID                int64
+	SensorID          pgtype.Int8
+	Name              pgtype.Text
+	Description       pgtype.Text
+	UnitOfMeasurement pgtype.Text
+	Properties        []byte
+}
+
 type ApiListParticipant struct {
 	UserID       pgtype.UUID
 	Properties   []byte
@@ -15,8 +24,9 @@ type ApiListParticipant struct {
 	SysChangedAt pgtype.Timestamptz
 	Username     string
 	Role         string
-	StudyName    string
-	StudyID      int64
+	Studies      interface{}
+	StudyName    interface{}
+	StudyID      interface{}
 }
 
 type ApiListSensor struct {
@@ -28,6 +38,12 @@ type ApiListSensor struct {
 	CredentialID pgtype.Int8
 	SysCreatedAt pgtype.Timestamptz
 	LastActivity interface{}
+}
+
+type ApiLocation struct {
+	ID         int64
+	Properties []byte
+	Geog       interface{}
 }
 
 type ApiManyParticipantsStudy struct {

@@ -1,9 +1,10 @@
 #!/bin/bash
 set -euo pipefail
+set +x
 
 # Deploy bootstrap — runs once on the first database initialisation.
-# Configures env-driven secrets, creates the initial admin user, and
-# injects the Atmotube API key used by the pipeline.
+# Configures env-driven secrets and creates the initial admin user.
+# Atmotube credential initialization is handled by 98b_update_credentials.sh.
 
 POSTGRES_USER="${POSTGRES_USER:-postgres}"
 POSTGRES_DB="${POSTGRES_DB:-postgres}"
@@ -17,8 +18,6 @@ POSTGRES_DB="${POSTGRES_DB:-postgres}"
 : "${RESEARCHER_DB_PASSWORD:?RESEARCHER_DB_PASSWORD is not set}"
 
 JWT_DURATION_SECONDS="${POSTGREST_JWT_DURATION_SECONDS:-3600}"
-ATMOTUBE_API_KEY="${ATMOTUBE_API_KEY:-}"
-
 psql -v ON_ERROR_STOP=1 \
     --username "$POSTGRES_USER" \
     --dbname "$POSTGRES_DB" \
@@ -29,7 +28,6 @@ psql -v ON_ERROR_STOP=1 \
     -v postgrest_db_password="$POSTGREST_DB_PASSWORD" \
     -v pipeline_db_password="$PIPELINE_DB_PASSWORD" \
     -v researcher_db_password="$RESEARCHER_DB_PASSWORD" \
-    -v api_key="$ATMOTUBE_API_KEY" \
 <<'EOSQL'
 SET search_path TO auth, data, config, public;
 
@@ -49,8 +47,4 @@ INSERT INTO auth.users (username, password, role)
 VALUES (:'admin_user', :'admin_pass', 'admin')
 ON CONFLICT (username) DO NOTHING;
 
--- Inject the Atmotube API key used by the pipeline.
-UPDATE auth.credentials
-SET properties = jsonb_build_object('api_key', :'api_key')
-WHERE id = 1;
 EOSQL
