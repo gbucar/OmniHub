@@ -44,6 +44,12 @@ zapisovanje v staro bazo, naredite [varnostno kopijo TimescaleDB](https://docs.t
 priklopom. Preverite podatke in delovanje aplikacije, preden preusmerite
 promet. Do takrat ohranite stari vsebnik in varnostno kopijo za povrnitev.
 
+Skripte v `/docker-entrypoint-initdb.d` se samodejno izvedejo le ob
+inicializaciji nove baze. Če želite preverjanje uporabniških imen uvesti tudi
+v obstoječi bazi, po pregledu ročno izvedite samo
+`24_validate_participant_username.sql`; ponovno izvajanje drugih
+inicializacijskih skript ni potrebno.
+
 ### Ključi za Atmotube
 
 Za naprave, ki jih uporabljate, v `.env` nastavite `ATMOTUBE_API_KEY` za

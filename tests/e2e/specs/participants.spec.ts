@@ -1,12 +1,11 @@
 /**
- * Participants E2E tests — two describe blocks:
- *   1. Participants — Table basics (PRT-01 to PRT-08): read-only table interactions
- *   2. Participants — CRUD & Sidebar (PRT-09 to PRT-22): create, edit, study, device
+ * Participants E2E tests cover the table, Add Participant validation, and CRUD/sidebar.
  *
  * Uses the auth fixture (already logged in as admin_user).
  * All selectors are semantic (getByRole, getByLabel, getByText, getByPlaceholder).
  */
 
+import { randomUUID } from 'node:crypto';
 import { test } from '../fixtures/auth';
 import { expect } from '@playwright/test';
 import {
@@ -104,13 +103,40 @@ test.describe('Participants — Table basics', () => {
 	});
 
 	test('PRT-23 — Page navigation with 10 records per page', async ({ authenticatedPage: page }) => {
-		// Add 6 extra participants so we have 11 total (5 seeded + 6 new).
-		// pageSize=10 gives 2 pages.
-		const ts = Date.now();
+		const rows = page.getByRole('table').getByRole('button');
+		const previous = page.getByRole('button', { name: 'Previous page' });
+		const next = page.getByRole('button', { name: 'Next page' });
+		const search = page.getByLabel('Search');
+		const showPage = async (offset: number, action: () => Promise<unknown>) => {
+			const [response] = await Promise.all([
+				page.waitForResponse((response) => {
+					const url = new URL(response.url());
+					return (
+						response.request().method() === 'GET' &&
+						url.pathname.endsWith('/list_participants') &&
+						!url.searchParams.has('or') &&
+						url.searchParams.get('limit') === '10' &&
+						url.searchParams.get('offset') === String(offset)
+					);
+				}),
+				action()
+			]);
+			expect(response.ok()).toBe(true);
+			const data: { username: string }[] = await response.json();
+			expect(data.length).toBeGreaterThan(0);
+			await expect(rows).toHaveCount(data.length);
+			await expect(rows.first()).toContainText(data[0].username);
+		};
+
+		await showPage(0, () => page.getByLabel('Records per page').selectOption('10'));
+
+		// Six unique fixtures plus the five seeded participants guarantee at least two pages.
+		// Other workers may add more participants, so do not assume an exact total.
+		const prefix = `e2e_paginate_${randomUUID()}`;
 		for (let i = 0; i < 6; i++) {
 			await createParticipant(
 				page,
-				`e2e_paginate_${ts}_${i}`,
+				`${prefix}_${i}`,
 				'testpass123',
 				`Paginate User ${i}`,
 				30,
@@ -118,31 +144,65 @@ test.describe('Participants — Table basics', () => {
 			);
 		}
 
-		// createParticipant leaves the search field filled.
-		// Clear it so we see ALL participants.
-		await page.getByLabel('Search').clear();
-		await page.waitForTimeout(400);
-
-		// Set page size to 10 — should produce 2 pages (11 participants)
-		await page.getByLabel('Records per page').selectOption('10');
-		await page.waitForTimeout(500);
-
-		// Page 1: Next should be enabled, Previous disabled
+		await showPage(0, () => search.clear());
+		await expect(rows).toHaveCount(10);
 		await expect(page.getByText(/Page 1 of/)).toBeVisible();
-		await expect(page.getByRole('button', { name: 'Next page' })).toBeEnabled();
-		await expect(page.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+		await expect(next).toBeEnabled();
+		await expect(previous).toBeDisabled();
 
-		// Navigate to page 2
-		await page.getByRole('button', { name: 'Next page' }).click();
-		await page.waitForTimeout(500);
+		const firstRow = await rows.first().innerText();
+		await showPage(10, () => next.click());
+		await expect(rows.first()).not.toHaveText(firstRow);
 		await expect(page.getByText(/Page 2 of/)).toBeVisible();
-		await expect(page.getByRole('button', { name: 'Previous page' })).toBeEnabled();
+		await expect(previous).toBeEnabled();
 
-		// Navigate back to page 1
-		await page.getByRole('button', { name: 'Previous page' }).click();
-		await page.waitForTimeout(500);
+		await showPage(0, () => previous.click());
+		await expect(rows).toHaveCount(10);
 		await expect(page.getByText(/Page 1 of/)).toBeVisible();
+		await expect(next).toBeEnabled();
+		await expect(previous).toBeDisabled();
 	});
+});
+
+test('PRT-09 — Dodajanje novega participanta', async ({ authenticatedPage: page }) => {
+	await navigateTo(page, 'Participants');
+	const username = `e2e_new_user_${randomUUID()}`;
+	const name = 'New Participant';
+	await createParticipant(page, username, 'testpass123', name, 30, 'male');
+
+	const row = page.getByRole('table').getByRole('button').filter({
+		has: page.getByText(username, { exact: true })
+	});
+	await expect(row.getByRole('cell', { name, exact: true })).toBeVisible();
+});
+
+// Form validation needs an authenticated page, not a persisted participant.
+test('PRT-10 — Validacija — prazen username', async ({ authenticatedPage: page }) => {
+	await page.getByRole('link', { name: 'Participants' }).first().click();
+	await page.getByRole('button', { name: 'Add Participant', exact: true }).click();
+	const dialog = page.getByRole('dialog').filter({
+		has: page.getByRole('heading', { name: 'Add Participant', exact: true })
+	});
+	await expect(dialog).toBeVisible();
+
+	await dialog.getByLabel(/^Password\b/).fill('testpass123');
+	await dialog.getByLabel('Name', { exact: true }).fill('Validation Test');
+	await dialog.getByLabel('Age', { exact: true }).fill('30');
+	await dialog.getByLabel('Sex', { exact: true }).selectOption('male');
+
+	const username = dialog.getByLabel('Username');
+	const create = dialog.getByRole('button', { name: 'Create', exact: true });
+	await expect(username).toHaveValue('');
+	await expect(create).toBeDisabled();
+	await username.fill('e2e_validation');
+	await expect(create).toBeEnabled();
+	await username.fill('   ');
+	await expect(create).toBeDisabled();
+	await username.clear();
+	await expect(create).toBeDisabled();
+
+	await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await expect(dialog).toBeHidden();
 });
 
 // =============================================================================
@@ -158,70 +218,12 @@ test.describe('Participants — CRUD & Sidebar', () => {
 		await navigateTo(page, 'Participants');
 		await waitForParticipantsTable(page);
 
-		// Create a new participant with a unique, letters-only name
-		// (edit validation rejects digits — "Name can only contain letters")
+		// Use a unique username and a letters-only display name for edit validation.
 		const ts = Date.now();
 		const letters = 'abcdefghijklmnopqrstuvwxyz';
 		createdName = `Test User ${letters[ts % 26]}${letters[Math.floor(ts / 26) % 26]}`;
-		createdUsername = `e2e_participant_${ts}`;
-		await createParticipant(page, createdUsername, 'testpass123', createdName, '30', 'male');
-	});
-
-	// ---------------------------------------------------------------------------
-	// Add participant / validation
-	// ---------------------------------------------------------------------------
-
-	test('PRT-09 — Dodajanje novega participanta', async ({ authenticatedPage: page }) => {
-		const uniqueUsername = `e2e_new_user_${Date.now()}`;
-
-		await expect(page.getByText(createdName)).toBeVisible();
-		await page.getByRole('button', { name: 'Add Participant' }).click();
-
-		// Wait for the dialog heading to appear before scoping
-		await expect(page.getByRole('heading', { name: 'Add Participant' })).toBeVisible();
-		const dialog = page.getByRole('dialog');
-
-		await dialog.getByLabel('Username').fill(uniqueUsername);
-		// PasswordInput component uses placeholder, not a label association
-		await dialog.getByPlaceholder('Enter password').fill('testpass123');
-		await dialog.locator('#modal-name').fill(createdName);
-		await dialog.locator('#modal-age').fill('30');
-		await dialog.locator('#modal-sex').selectOption('male');
-
-		// Scope to dialog to avoid ambiguity with other "Create" buttons
-		await dialog.getByRole('button', { name: 'Create' }).click();
-		await expectSuccessToast(page, 'Participant');
-
-		// Search for the new user to verify it appears in table
-		await page.getByLabel('Search').fill(uniqueUsername);
-		await expect(page.getByText(uniqueUsername)).toBeVisible();
-	});
-
-	test('PRT-10 — Validacija — prazen username', async ({ authenticatedPage: page }) => {
-		await page.getByRole('button', { name: 'Add Participant' }).click();
-
-		// Wait for dialog to fully render (heading + form fields)
-		await expect(page.getByRole('heading', { name: 'Add Participant' })).toBeVisible();
-		const dialog = page.getByRole('dialog');
-
-		// Leave username empty — wait for the field to be interactive first
-		const usernameField = dialog.getByLabel('Username');
-		await usernameField.waitFor({ state: 'visible' });
-		await usernameField.clear();
-
-		await dialog.getByPlaceholder('Enter password').fill('testpass123');
-
-		// Click Create — API rejects empty username, dialog stays open
-		const createBtn = dialog.getByRole('button', { name: 'Create' });
-		await createBtn.waitFor({ state: 'visible' });
-		await createBtn.click();
-
-		// Dialog stays open (API returned error — empty username not allowed)
-		await expect(dialog).toBeVisible();
-
-		// Close dialog via Cancel
-		await dialog.getByRole('button', { name: 'Cancel' }).click();
-		await expect(dialog).not.toBeVisible();
+		createdUsername = `e2e_participant_${randomUUID()}`;
+		await createParticipant(page, createdUsername, 'testpass123', createdName, 30, 'male');
 	});
 
 	// ---------------------------------------------------------------------------

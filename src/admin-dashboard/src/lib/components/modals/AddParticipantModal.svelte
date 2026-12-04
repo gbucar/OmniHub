@@ -157,7 +157,7 @@
 			<form method="dialog">
 				<button class="btn btn-ghost">Cancel</button>
 			</form>
-			<button class="btn btn-primary" onclick={handleSubmit}>
+			<button class="btn btn-primary" disabled={!newUser.username.trim()} onclick={handleSubmit}>
 				<svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 					<path d="M12 5v14M5 12h14" />
 				</svg>

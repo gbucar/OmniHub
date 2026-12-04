@@ -146,7 +146,7 @@ export async function closeDeviceDetailsPanelWithButton(page: Page): Promise<voi
 // ============================================================================
 
 /**
- * Create a participant via API and wait for the page to reflect it.
+ * Create a participant through the Add Participant dialog and find it in the table.
  * @param page - Playwright page
  * @param username - Unique username for the participant
  * @param password - Password for the participant
@@ -175,11 +175,12 @@ export async function createParticipant(
 	await dialog.locator('#modal-sex').selectOption(sex);
 
 	await dialog.getByRole('button', { name: 'Create' }).click();
-	await expectSuccessToast(page, 'Participant');
+	// An earlier create's toast can still be visible while this dialog is modal.
+	await expect(dialog).toBeHidden();
 
 	// Wait for the new participant to appear in the table
 	await page.getByLabel('Search').fill(username);
-	await expect(page.getByText(username)).toBeVisible({ timeout: 5000 });
+	await expect(page.getByRole('table').getByText(username, { exact: true })).toBeVisible();
 }
 
 /**
