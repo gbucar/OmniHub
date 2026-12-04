@@ -6,9 +6,8 @@
 #   1. lint-and-build — typecheck, format, production build (~2 min)
 #   2. e2e-tests      — Playwright E2E tests against a fresh Docker stack (~90 s)
 #
-# E2E tests use workers: 2 (2× speedup vs. serial). Two concurrent workers
-# are safe for PostgREST load — tests within each spec file stay sequential
-# and the seed data is deterministic.
+# E2E tests use three workers and no retries; tests within each spec file
+# stay sequential and each run starts with deterministic fixture data.
 # ============================================================================
 
 name: PR Checks — dev
@@ -61,104 +60,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Docker Compose reads variables from .env in the project directory.
-      # .env.example already contains correct local-development passwords.
-      - name: Setup .env
-        run: cp .env.example .env
-
-      # --- Start test infrastructure ---
-
-      # Remove deploy-only files (Atmotube device inventory and deploy bootstrap)
-      # and replace them with deterministic E2E test seed data.
-      - name: Swap deploy data with test seed
-        run: |
-          rm -f src/db/migrations/9[89]_*.sql
-          rm -f src/db/migrations/99z_bootstrap_deploy.sh
-          cp tests/e2e/seed.sql src/db/migrations/98_seed_test_data.sql
-
-      - name: Start database
-        run: |
-          docker compose \
-            -f docker-compose.yml \
-            -f docker-compose.test.yml \
-            up -d --wait db
-
-      - name: Start API
-        run: |
-          docker compose \
-            -f docker-compose.yml \
-            -f docker-compose.test.yml \
-            up -d postgrest
-
-      - name: Wait for PostgREST
-        run: |
-          for i in $(seq 1 30); do
-            if curl -sf http://localhost:3000 > /dev/null 2>&1; then
-              echo "✅ PostgREST ready"
-              exit 0
-            fi
-            echo "⏳ Waiting for PostgREST… ($i/30)"
-            sleep 2
-          done
-          echo "❌ PostgREST not ready after 60s"
-          docker compose -f docker-compose.yml -f docker-compose.test.yml logs postgrest
-          exit 1
-
-      - name: Start admin dashboard
-        run: |
-          docker compose \
-            -f docker-compose.yml \
-            -f docker-compose.test.yml \
-            up -d admin-dashboard
-
-      - name: Wait for admin dashboard
-        run: |
-          for i in $(seq 1 30); do
-            if curl -sf http://localhost:3001 > /dev/null 2>&1; then
-              echo "✅ Admin dashboard ready"
-              exit 0
-            fi
-            echo "⏳ Waiting for admin dashboard… ($i/30)"
-            sleep 2
-          done
-          echo "❌ Admin dashboard not ready after 60s"
-          docker compose -f docker-compose.yml -f docker-compose.test.yml logs admin-dashboard
-          exit 1
-
-      # --- Install test deps and run tests in the Playwright container ---
-      # node_modules is required because the playwright-tests service mounts
-      # ./tests/e2e into the container. No browser download — the
-      # mcr.microsoft.com/playwright image already contains Chromium.
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: npm
-          cache-dependency-path: tests/e2e/package-lock.json
-
-      - name: Install test dependencies
-        working-directory: tests/e2e
-        run: npm ci
-
-      # --no-deps: db/postgrest/admin-dashboard are already up and seeded;
-      # avoids re-running the test-seed service. -T: no TTY on CI runners.
       - name: Run E2E tests
-        timeout-minutes: 8
-        run: |
-          docker compose \
-            -f docker-compose.yml \
-            -f docker-compose.test.yml \
-            run --rm --no-deps -T playwright-tests
-
-      # --- Artifacts & cleanup ---
-
-      - name: Debug — postgrest logs
-        if: failure()
-        run: |
-          echo "=== POSTGREST LOGS ==="
-          docker compose -f docker-compose.yml -f docker-compose.test.yml logs postgrest || true
-          echo "=== DB LOGS (last 50 lines) ==="
-          docker compose -f docker-compose.yml -f docker-compose.test.yml logs db --tail 50 || true
+        env:
+          E2E_ARTIFACTS_DIR: ${{ runner.temp }}/omnihub-e2e
+        run: bash tests/e2e/run.sh
 
       - name: Upload Playwright report
         if: failure()
@@ -166,13 +71,5 @@ jobs:
         with:
           name: playwright-report
           path: |
-            tests/e2e/playwright-report/
-            tests/e2e/test-results/
-
-      - name: Cleanup Docker stack
-        if: always()
-        run: |
-          docker compose \
-            -f docker-compose.yml \
-            -f docker-compose.test.yml \
-            down -v
+            ${{ runner.temp }}/omnihub-e2e/playwright-report/
+            ${{ runner.temp }}/omnihub-e2e/test-results/

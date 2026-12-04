@@ -1,93 +1,65 @@
-# docker-compose.test.yml
-# Override za E2E testni stack.
-# Uporaba:
-#   podman compose -f docker-compose.yml -f docker-compose.test.yml up \
-#     admin-dashboard playwright-tests
-#   podman compose -f docker-compose.yml -f docker-compose.test.yml down -v
-#
-# Testni podatki pridejo iz migracij — CI pred zagonom baze zamenja
-# 9[89]_*.sql z seed.sql, tako da je baza deterministična že od začetka.
-# Ločen seed korak ni potreben.
-
-# --- Named volumes (test-specific, isolated from dev) ---
-volumes:
-  db-test-data:
+# Standalone E2E stack. Run via bash tests/e2e/run.sh, not as a deployment override.
+x-fixture-jwt: &fixture-jwt
+  PGRST_JWT_SECRET: omnihub-e2e-fixture-key-not-for-deployments
 
 services:
-  # --- Override: db uporablja ločen volume za teste ---
   db:
+    image: docker.io/timescale/timescaledb-ha:pg18
+    # The image entrypoint prepares PGDATA, then switches to postgres.
+    user: "0:0"
+    environment:
+      <<: *fixture-jwt
+      POSTGRES_PASSWORD: e2e-postgres
+      POSTGREST_DB_PASSWORD: e2e-postgrest
+      PIPELINE_DB_PASSWORD: e2e-pipeline-unused
+      RESEARCHER_DB_PASSWORD: e2e-researcher-unused
     volumes:
-      - db-test-data:/var/lib/postgresql:z
-      - ./src/db/migrations:/docker-entrypoint-initdb.d:z
+      - db-test-data:/home/postgres/pgdata
+      - ./initdb:/docker-entrypoint-initdb.d:ro,Z
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres"]
-      interval: 3s
+      # The temporary server that applies migrations/seed only listens on a Unix socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
       timeout: 5s
-      retries: 10
-      start_period: 15s
+      retries: 30
 
-  # --- Override: admin-dashboard za teste (Vite dev server) ---
+  postgrest:
+    image: docker.io/postgrest/postgrest:v14.5
+    environment:
+      <<: *fixture-jwt
+      PGRST_DB_SCHEMAS: api
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_URI: postgresql://postgrest:e2e-postgrest@db:5432/postgres
+      PGRST_OPENAPI_SECURITY_ACTIVE: "true"
+      PGRST_OPENAPI_MODE: ignore-privileges
+    depends_on:
+      db:
+        condition: service_healthy
+
   admin-dashboard:
     build:
-      context: ./src/admin-dashboard
+      context: ./dashboard
       dockerfile: Dockerfile.dev
-    image: omnihub-admin-dashboard:test
     environment:
-      - PUBLIC_POSTGREST_URL=http://postgrest:3000
-      - HOST=0.0.0.0
-      - PORT=5173
-    ports:
-      - "3001:5173"
-    healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:5173"]
-      interval: 3s
-      timeout: 5s
-      retries: 20
-      start_period: 20s
-    restart: "no"
+      PUBLIC_POSTGREST_URL: http://postgrest:3000
     depends_on:
       - postgrest
 
-  # --- Override: postgrest ---
-  postgrest:
-    image: docker.io/postgrest/postgrest:v14.5
-    restart: "no"
-    depends_on:
-      - db
-
-  # --- Playwright test runner ---
-  # Seed podatki so že v migracijah — ni potrebe po ločenem seed servisu.
-  # Počaka le na admin-dashboard, nato požene teste.
   playwright-tests:
     image: mcr.microsoft.com/playwright:v1.62.0-jammy
+    user: "${E2E_RUNNER_USER:?Run bash tests/e2e/run.sh}"
     volumes:
-      - ./tests/e2e:/tests:z
+      - ./tests:/tests:Z
     working_dir: /tests
-    entrypoint:
-      - /bin/bash
-      - -c
-      - |
-        set -e
-        echo "Waiting for admin-dashboard..."
-        for i in $(seq 1 30); do
-          if wget -q -O- http://admin-dashboard:5173 >/dev/null 2>&1; then
-            echo "Admin-dashboard ready"
-            break
-          fi
-          sleep 2
-        done
-        echo "Running Playwright tests..."
-        npx playwright test --reporter=list "$@"
-        echo "Tests completed"
+    entrypoint: ["bash", "/tests/run-playwright.sh"]
     environment:
+      HOME: /tmp
       TEST_BASE_URL: http://admin-dashboard:5173
+      POSTGREST_URL: http://postgrest:3000
       CI: "true"
-    restart: "no"
     depends_on:
       - admin-dashboard
       - postgrest
 
-  # --- NE zaženemo pipelines v testnem stacku ---
-  pipelines:
-    profiles:
-      - production
+volumes:
+  db-test-data:

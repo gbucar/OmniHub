@@ -11,8 +11,8 @@
 
 import { test as base, type Page, expect } from '@playwright/test';
 
-const ADMIN_USERNAME = 'admin_user';
-const ADMIN_PASSWORD = 'admin_geslo_123';
+export const ADMIN_USERNAME = 'admin_user';
+export const ADMIN_PASSWORD = 'admin_geslo_123';
 
 export type AuthFixtures = {
 	authenticatedPage: Page;

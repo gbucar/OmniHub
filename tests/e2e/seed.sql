@@ -1,52 +1,22 @@
 -- ============================================================================
 -- E2E Test Seed Data for OmniHub Admin Dashboard
 -- ============================================================================
--- This script is IDEMPOTENT — it can be run multiple times against the same
--- database without creating duplicate data.
---
--- Strategy:
---   1. CLEANUP  — delete ALL existing data (from populate.sql or previous runs)
---   2. INSERT   — deterministic test data with ON CONFLICT safety
+-- Init hook for a fresh disposable E2E database only. Do not apply it to a
+-- running database. The login signer takes its fixture key from Compose.
 --
 -- ALL VALUES ARE DETERMINISTIC — no NOW(), no random(), fixed IDs throughout.
 -- ============================================================================
 
 SET search_path TO auth, data, public, postgis;
 
--- Ensure PostGIS is available for ST_GeogFromText()
-CREATE EXTENSION IF NOT EXISTS postgis;
-
 -- ============================================================================
--- 0. CLEANUP — Remove all existing data in FK-safe order
+-- 0. JWT CONFIG — required for login to sign tokens
 -- ============================================================================
-
--- Child tables first (respect FK dependencies)
-DELETE FROM data.observations;
-DELETE FROM data.data_streams;
-DELETE FROM data.many_participants_studies;
-DELETE FROM data.ownerships;
-DELETE FROM data.participants;
-DELETE FROM data.sensors;
-DELETE FROM data.studies;
-DELETE FROM data.locations;
-
--- Remove non-admin users. Admin stays for login-based tests.
-DELETE FROM auth.users WHERE role != 'admin';
-
--- Reset auto-increment sequences so new data starts at predictable IDs
-ALTER SEQUENCE IF EXISTS data.data_streams_id_seq   RESTART WITH 1;
-ALTER SEQUENCE IF EXISTS data.locations_id_seq      RESTART WITH 1;
-ALTER SEQUENCE IF EXISTS data.observations_id_seq   RESTART WITH 1;
-ALTER SEQUENCE IF EXISTS data.sensors_id_seq        RESTART WITH 1;
-ALTER SEQUENCE IF EXISTS data.studies_id_seq        RESTART WITH 1;
-
--- ============================================================================
--- 0b. JWT CONFIG — required for login to sign tokens
--- ============================================================================
+\getenv jwt_secret PGRST_JWT_SECRET
 INSERT INTO config.app_settings (setting_value, setting_name) VALUES
-    ('testsecrettestsecrettestsecrettestsecret', 'POSTGREST_JWT_SECRET'),
+    (:'jwt_secret', 'POSTGREST_JWT_SECRET'),
     ('3600', 'POSTGREST_JWT_DURATION_SECONDS')
-ON CONFLICT (setting_name) DO NOTHING;
+ON CONFLICT (setting_name) DO UPDATE SET setting_value = EXCLUDED.setting_value;
 
 -- ============================================================================
 -- 1. USERS (auth.users)
